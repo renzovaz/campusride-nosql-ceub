@@ -1,0 +1,14 @@
+{
+  "name": "CampusRide — demonstração pública",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "CampusRide API", "onAutoForward": "silent" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "postStartCommand": "bash deploy/codespaces-start.sh"
+}

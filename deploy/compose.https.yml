@@ -1,0 +1,28 @@
+# Proxy HTTPS (Caddy) para deploy numa VM. Certificado Let's Encrypt automático para $DOMAIN.
+# Usar junto com deploy/compose.prod.yml:
+#
+#   docker compose -f docker-compose.yml -f deploy/compose.prod.yml -f deploy/compose.https.yml \
+#     --profile publico up -d --build --wait
+#
+# Sem domínio próprio: DOMAIN=<ip-com-hifens>.sslip.io (ex.: 203-0-113-10.sslip.io) resolve para o IP da VM.
+# Única porta pública da máquina: 80/443. Bancos e API ficam só na rede privada do Compose.
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      DOMAIN: ${DOMAIN:?defina DOMAIN no .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

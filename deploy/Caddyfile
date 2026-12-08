@@ -1,0 +1,11 @@
+# HTTPS automático (Let's Encrypt) + proxy para a API. WebSocket (/ws/*) é repassado nativamente.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy api:8000
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+}

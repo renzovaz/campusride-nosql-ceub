@@ -1,0 +1,142 @@
+# CampusRide — ambiente local de desenvolvimento (nó único por banco).
+# ATENÇÃO: cada banco roda com 1 instância. Isto NÃO demonstra alta
+# disponibilidade nem replicação real; ver docs/architecture.md §7.
+name: campusride
+
+x-app-env: &app-env
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  REDIS_PASSWORD: ${REDIS_PASSWORD}
+  CASSANDRA_HOSTS: cassandra
+  CASSANDRA_PORT: 9042
+  CASSANDRA_KEYSPACE: ${CASSANDRA_KEYSPACE:-campusride}
+  MONGO_URI: mongodb://${MONGO_APP_USER}:${MONGO_APP_PASSWORD}@mongo:27017/?authSource=admin
+  MONGO_DB: ${MONGO_DB:-campusride}
+  NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USER: ${NEO4J_USER:-neo4j}
+  NEO4J_PASSWORD: ${NEO4J_PASSWORD}
+  TIMEZONE: ${TIMEZONE:-America/Sao_Paulo}
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    # AOF para não perder estado ao reiniciar o container; "Ex" habilita as
+    # notificações de expiração usadas para reconciliar corridas expiradas (TTL).
+    command: >
+      redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+      --notify-keyspace-events Ex
+    ports: ["${REDIS_PORT:-6379}:6379"]
+    volumes: [redis-data:/data]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  cassandra:
+    image: cassandra:4.1
+    ports: ["${CASSANDRA_PORT:-9042}:9042"]
+    environment:
+      CASSANDRA_CLUSTER_NAME: campusride-dev
+      CASSANDRA_DC: dc1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: 768M
+      HEAP_NEWSIZE: 128M
+    volumes: [cassandra-data:/var/lib/cassandra]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'DESCRIBE KEYSPACES' > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+
+  mongo:
+    image: mongo:7.0
+    ports: ["${MONGO_PORT:-27017}:27017"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_APP_USER: ${MONGO_APP_USER}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD}
+      MONGO_DB: ${MONGO_DB:-campusride}
+    volumes:
+      - mongo-data:/data/db
+      - ./infra/mongo/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  neo4j:
+    image: neo4j:5.26-community
+    ports:
+      - "${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes: [neo4j-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u \"$${NEO4J_AUTH%%/*}\" -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  # Job único e idempotente: cria keyspace/tabelas no Cassandra (infra/cassandra/schema.cql),
+  # constraints/índices no Neo4j (infra/neo4j/constraints.cypher) e
+  # validador/índices no MongoDB. A API só sobe depois dele terminar com sucesso.
+  init:
+    build: .
+    command: ["python", "-m", "app.bootstrap"]
+    environment: *app-env
+    depends_on:
+      redis: { condition: service_healthy }
+      cassandra: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+      neo4j: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: .
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["${API_PORT:-8000}:8000"]
+    environment: *app-env
+    depends_on:
+      init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Só na demonstração pública (profile "publico", ver deploy/compose.prod.yml).
+  # Simula o app dos motoristas FICTÍCIOS enviando heartbeat de localização a cada 4 min:
+  # o TTL de 5 min continua valendo para qualquer motorista (quem para de enviar some do
+  # GEOSEARCH), mas a demo não fica vazia horas depois do deploy. Também recria o lote de
+  # caronas "ao vivo" da janela de 4 h atual e roda o seed completo (idempotente) a cada 6 h.
+  demo-refresher:
+    profiles: ["publico"]
+    build: .
+    command:
+      - sh
+      - -c
+      - >
+        python -m scripts.seed;
+        n=0; while true; do sleep 240; n=$$((n+1));
+        if [ $$((n % 90)) -eq 0 ]; then python -m scripts.seed; else python -m scripts.seed --renovar; fi;
+        done
+    environment: *app-env
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  cassandra-data:
+  mongo-data:
+  neo4j-data:

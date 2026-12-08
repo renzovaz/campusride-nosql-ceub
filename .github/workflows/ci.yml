@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Testes (unitários + integração com Redis, Cassandra, MongoDB e Neo4j reais)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Sem isto, testes de integração são PULADOS quando um banco falta (útil localmente).
+      # No CI, banco indisponível deve FALHAR — nunca gerar aprovação falsa.
+      CAMPUSRIDE_REQUIRE_DBS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Gerar .env do CI (senhas aleatórias e descartáveis)
+        run: |
+          cp .env.example .env
+          for v in REDIS_PASSWORD MONGO_ROOT_PASSWORD MONGO_APP_PASSWORD NEO4J_PASSWORD; do
+            sed -i "s|^${v}=.*|${v}=ci-$(openssl rand -hex 16)|" .env
+          done
+
+      - name: Subir os quatro bancos (Docker Compose) e aguardar healthchecks
+        run: docker compose up -d --wait --wait-timeout 600 redis cassandra mongo neo4j
+
+      - name: Instalar dependências
+        run: pip install -r requirements-dev.txt
+
+      - name: Verificação de sintaxe (compileall)
+        run: python -m compileall -q app scripts tests
+
+      - name: Inicializar schemas (Cassandra, MongoDB, Neo4j, Redis Stream)
+        run: python -m app.bootstrap
+
+      - name: Testes unitários
+        run: pytest tests/unit -v --junitxml=reports/unit.xml
+
+      - name: Testes de integração (bancos reais)
+        run: pytest tests/integration -v --junitxml=reports/integration.xml
+
+      - name: Garantir que nenhum teste foi pulado
+        run: |
+          python - <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          total = falhas = pulados = 0
+          for f in ("reports/unit.xml", "reports/integration.xml"):
+              for s in ET.parse(f).getroot().iter("testsuite"):
+                  total += int(s.get("tests")); pulados += int(s.get("skipped"))
+                  falhas += int(s.get("failures")) + int(s.get("errors"))
+          print(f"testes={total} falhas={falhas} pulados={pulados}")
+          sys.exit(1 if (pulados or falhas or total == 0) else 0)
+          EOF
+
+      - name: Ponta a ponta no container (API + seed + roteiro de demonstração)
+        run: |
+          docker compose up -d --build --wait --wait-timeout 600
+          docker compose exec -T api python -m scripts.seed
+          docker compose exec -T api python -m scripts.demo | sed 's/\x1b\[[0-9;]*m//g' | tee reports/demo.txt
+          grep -q "status=concluida" reports/demo.txt
+
+      - name: Resumo
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import os, xml.etree.ElementTree as ET
+          print("## Resultado dos testes\n\n| Suíte | Testes | Falhas | Erros | Pulados |\n|---|---|---|---|---|")
+          for nome, f in (("Unitários", "reports/unit.xml"), ("Integração (bancos reais)", "reports/integration.xml")):
+              if not os.path.exists(f):
+                  print(f"| {nome} | não executada | | | |"); continue
+              for s in ET.parse(f).getroot().iter("testsuite"):
+                  print(f"| {nome} | {s.get('tests')} | {s.get('failures')} | {s.get('errors')} | {s.get('skipped')} |")
+          if os.path.exists("reports/demo.txt"):
+              print("\n## Roteiro de demonstração (trecho final)\n\n```")
+              print("".join(open("reports/demo.txt", encoding="utf-8").readlines()[-8:]))
+              print("```")
+          EOF
+
+      - name: Logs dos containers (em caso de falha)
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relatorios-de-teste
+          path: reports/

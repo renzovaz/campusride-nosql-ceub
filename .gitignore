@@ -1,0 +1,51 @@
+# --- Segredos / ambiente (NUNCA publicar) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+id_rsa*
+id_ed25519*
+secrets/
+credentials*
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+reports/
+
+# --- Docker / dados locais ---
+data/
+volumes/
+*.dump
+*.archive
+*.rdb
+*.aof
+dump/
+backups/
+
+# --- Logs e temporários ---
+*.log
+logs/
+tmp/
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Editores ---
+.vscode/
+.idea/
+
+# --- Documentos de instrução acadêmica (não publicar) ---
+*.pdf

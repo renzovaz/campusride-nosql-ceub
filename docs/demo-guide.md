@@ -10,6 +10,17 @@ Há dois jeitos de conduzir:
 
 > Dica: deixe abertas três abas: Swagger (`/docs`), tempo real (`/demo`) e Neo4j Browser (`:7474`).
 
+### Usando a versão online (sem instalar nada)
+Os mesmos passos funcionam contra a demonstração pública, trocando `localhost:8000` por
+`https://campusride-demo-wrxx694gx44v2p44-8000.app.github.dev` (Swagger em `/docs`, tempo real em `/demo`).
+O roteiro automático também aceita a URL pública:
+```bash
+python -m scripts.demo --api https://campusride-demo-wrxx694gx44v2p44-8000.app.github.dev
+```
+Na versão online, os bancos não têm portas expostas (sem `redis-cli`/`cqlsh`/Neo4j Browser externos);
+use `GET /demo/corridas/{id}/evidencias` para mostrar o conteúdo de cada banco. Os perfis da massa de
+demonstração (RA `2250…`) não podem ser editados/excluídos: cadastre um estudante novo (ex.: RA `2259xxxx`).
+
 ---
 
 ## Preparação (antes da aula)
@@ -18,7 +29,7 @@ Há dois jeitos de conduzir:
 cp .env.example .env
 docker compose up -d --build --wait          # ~2 min na 1ª vez
 docker compose exec api python -m scripts.seed --reset
-docker compose exec api pytest -q            # esperado: 51 passed
+docker compose exec api pytest -q            # esperado: 54 passed
 ```
 Imediatamente antes de apresentar (posições GEO expiram em 5 min, de propósito):
 ```bash

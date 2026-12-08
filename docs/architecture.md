@@ -175,6 +175,9 @@ Constraints de unicidade em `id` de `Estudante`, `Local`, `Trajeto`, `Corrida`, 
 
 ## 7. O que este ambiente **não** demonstra
 
+> Vale também para a demonstração online (GitHub Codespaces): é a mesma pilha de nó único, com
+> bancos só na rede privada do Compose e a API exposta por HTTPS (ver README, seção Deploy).
+
 O `docker-compose.yml` sobe **um nó de cada banco**, RF=1 no Cassandra, sem réplicas Redis, sem
 replica set Mongo e Neo4j Community (sem cluster). Isso demonstra **modelagem, integração e as
 estratégias de consistência na aplicação**; não comprova alta disponibilidade, tolerância a falha

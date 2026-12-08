@@ -1,6 +1,57 @@
 # Status da implementação — CampusRide (Marco 2)
 
-Última atualização: 08/12/2026. **Status: concluído e validado** contra os bancos reais.
+Última atualização: 08/12/2026. **Status: concluído, publicado e validado externamente.**
+
+## Etapa 2 — Publicação e deploy (08/12/2026)
+
+| Item | Resultado |
+|---|---|
+| Repositório público | <https://github.com/renzovaz/campusride-nosql-ceub> (branch `main`) |
+| CI | <https://github.com/renzovaz/campusride-nosql-ceub/actions/workflows/ci.yml> — execuções reais com sucesso (ver abaixo) |
+| Demonstração online | <https://campusride-demo-wrxx694gx44v2p44-8000.app.github.dev/demo> |
+| Swagger | <https://campusride-demo-wrxx694gx44v2p44-8000.app.github.dev/docs> |
+| Plataforma | GitHub Codespaces (`basicLinux32gb`: 2 vCPU, 8 GB), pilha completa via Docker Compose + override de produção |
+
+### Auditoria antes da publicação
+- Sem `.env` real, `.venv`, caches, logs, PDFs, tokens ou chaves no Git (verificado no staging e por `.gitignore`).
+- Nenhum nome/RA real dos integrantes no código; e-mails de exemplo trocados para o domínio reservado `.example`.
+- Teste instável encontrado e corrigido: RAs aleatórios colidiam com resíduos do banco de teste
+  (25/25 execuções verdes após a correção). Modo CI: `CAMPUSRIDE_REQUIRE_DBS=1` transforma "banco ausente" em erro.
+
+### Mudanças para a versão pública (desligadas no desenvolvimento)
+Rate limit por IP (Redis), `X-Admin-Token` nas rotas administrativas, perfis do seed (RA `2250…`)
+protegidos, `demo-refresher` (heartbeat simulado dos motoristas fictícios, TTL real de 5 min mantido),
+seed com caronas "ao vivo" por janela de 4 h. +3 testes (54 no total).
+
+### Validação externa executada (pela internet, contra o domínio público)
+1. `/`, `/docs`, `/openapi.json` (31 rotas), `/demo`, `/health` → 200; health com os 4 bancos `ok`.
+2. Navegador automatizado: Swagger renderizado (9 grupos, 36 operações); página `/demo` conectou o
+   WebSocket e exibiu ao vivo `perfil_atualizado`, `corrida_criada` e `vaga_solicitada` disparados
+   por outro cliente; sem erros de console.
+3. `scripts/demo.py --api <url pública>`: 12 passos OK — MongoDB (perfil/cadastro), Redis (carona,
+   GEOSEARCH, ranking), WebSocket `wss://` (4 eventos), fluxo completo da carona, avaliação,
+   Cassandra (linha do tempo + analytics), Neo4j (recomendação Cypher), evidências nos 4 bancos.
+4. Proteções: DELETE em perfil do seed → 403; rota admin sem token → 403; porta 7474 (Neo4j) não
+   acessível externamente; rate limit registra o IP real do visitante.
+5. Persistência: contagens idênticas (MongoDB 41 estudantes, Cassandra 23 corridas do motorista 118,
+   Neo4j 339 nós, carona ativa no Redis) antes/depois de **parar e religar** o codespace e depois de
+   um **novo deploy (rebuild)**. Após o rebuild, a porta voltou a ser pública automaticamente e o
+   health respondeu 200 em 99 s.
+6. Deploy de produção com Caddy/HTTPS testado localmente a partir de uma cópia limpa do repositório
+   (bancos sem portas no host, HSTS, `wss://`, persistência após `down`/`up`).
+
+### Limitações do deploy atual e ações manuais
+- **Codespaces não é hospedagem contínua:** desliga após **4 h sem atividade no editor/terminal**
+  (requisições HTTP não contam) e, desligado, a URL responde **401**. Religar: <https://github.com/codespaces>
+  → *Start* (conta `renzovaz`); a pilha e a porta pública voltam sozinhas em ~2 min.
+- Cota gratuita do GitHub Free: 120 core-hours/mês (≈ 60 h nesta máquina de 2 núcleos) e 15 GB de
+  armazenamento. Sem forma de pagamento cadastrada, o GitHub suspende ao fim da cota (sem cobrança).
+- Na primeira visita, o navegador mostra o aviso de "development port" do GitHub: clicar em **Continue**.
+- **Para hospedagem 24/7** é necessária uma conta de nuvem, que só o titular pode criar.
+  Recomendado: **Oracle Cloud Always Free** (VM Ampere A1, até 4 OCPU/24 GB, gratuita
+  permanentemente; exige cartão apenas para verificação). Alternativa: **Azure for Students**
+  (US$ 100 de crédito sem cartão, VM B2s). Com a VM criada e as portas 80/443 liberadas:
+  `sudo bash deploy/vm-setup.sh` (testado localmente; **não executado numa VM real**).
 
 ## Critérios de conclusão
 
@@ -67,10 +118,9 @@ saída, UUID para corridas, chave GEO única).
 - `GET /ranking/rotas` e a remoção de motorista dos rankings usam `SCAN` (adequado à escala de ~30 rotas).
 - O projetor roda dentro do processo da API; com várias réplicas da API, cada uma vira um consumidor do
   mesmo grupo (funciona), mas não foi testado com mais de uma réplica.
-- O repositório não está sob Git (o diretório não era um repositório); nenhum commit foi criado.
 
 ## Como continuar
 1. `docker compose up -d --build --wait && docker compose exec api python -m scripts.seed --reset`
-2. `docker compose exec api pytest -q` (esperado: 51 passed)
+2. `docker compose exec api pytest -q` (esperado: 54 passed)
 3. Evoluções possíveis: autenticação (JWT), réplica de leitura Redis e cluster Cassandra de 3 nós no
    Compose para demonstrar `LOCAL_QUORUM` com falha de nó.

@@ -1,5 +1,19 @@
 # CampusRide — Marco 2 (implementação prática)
 
+[![CI](https://github.com/renzovaz/campusride-nosql-ceub/actions/workflows/ci.yml/badge.svg)](https://github.com/renzovaz/campusride-nosql-ceub/actions/workflows/ci.yml)
+
+| | |
+|---|---|
+| **Demonstração online (tempo real)** | <https://campusride-demo-wrxx694gx44v2p44-8000.app.github.dev/demo> |
+| **Swagger / OpenAPI** | <https://campusride-demo-wrxx694gx44v2p44-8000.app.github.dev/docs> |
+| **Saúde dos 4 bancos** | <https://campusride-demo-wrxx694gx44v2p44-8000.app.github.dev/health> |
+| **Repositório** | <https://github.com/renzovaz/campusride-nosql-ceub> |
+| **Documento de entrega** | [docs/entrega-marco2.md](docs/entrega-marco2.md) |
+
+> Versão demonstrativa com **dados fictícios**, hospedada num GitHub Codespace (HTTPS). Na primeira
+> visita o GitHub exibe um aviso de "development port": clique em **Continue**. O ambiente desliga
+> após 4 h sem uso; veja [Deploy](#deploy-e-demonstração-pública) para religar ou hospedar numa VM.
+
 Aplicativo de **carona solidária universitária** que conecta estudantes que precisam de
 transporte a estudantes que oferecem caronas, reduzindo custo de deslocamento e o fluxo de
 veículos no entorno dos campi do CEUB.
@@ -98,7 +112,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
   (Redis db 15, keyspace `campusride_test`, banco Mongo `campusride_test`, IDs próprios no Neo4j,
   removidos ao final). Se algum banco estiver fora do ar, esses testes são **pulados**, nunca simulados.
 
-Resultado da última execução: **51 passed** (host e container). Detalhes em
+Resultado atual: **54 passed** (22 unitários + 32 de integração), no host, no container e no CI. Detalhes em
 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#validação-executada).
 
 ## Swagger e demonstração
@@ -107,6 +121,38 @@ Resultado da última execução: **51 passed** (host e container). Detalhes em
 - Tempo real no navegador: <http://localhost:8000/demo> (WebSocket ligado ao Redis Pub/Sub)
 - Neo4j Browser: <http://localhost:7474> (usuário `neo4j`, senha do `.env`)
 - Roteiro automático: `docker compose exec api python -m scripts.demo` (`--pausar` para apresentar)
+
+## Deploy e demonstração pública
+
+A versão online usa o **mesmo `docker-compose.yml`** com um override de produção
+(`deploy/compose.prod.yml`):
+
+- bancos **sem portas publicadas**: acessíveis apenas pela rede privada do Compose;
+- API publicada só em `127.0.0.1`, exposta por um proxy HTTPS (Codespaces ou Caddy);
+- `restart: unless-stopped`, volumes persistentes e `uvicorn --proxy-headers`;
+- senhas e `ADMIN_TOKEN` aleatórios gerados na própria máquina (`deploy/gerar-env.sh`); nada fica no Git;
+- proteções da demo pública: **limite de 180 requisições/min por IP** (Redis), **rotas administrativas
+  com `X-Admin-Token`**, **perfis da massa de demonstração (RA `2250…`) protegidos** contra edição e exclusão;
+- serviço `demo-refresher`: simula o *heartbeat* dos motoristas fictícios a cada 4 min (o TTL real
+  de 5 min é mantido), recria o lote de caronas "ao vivo" a cada 4 h e roda o seed idempotente a cada 6 h.
+
+| Alvo | Como |
+|---|---|
+| **GitHub Codespaces** (em uso) | `.devcontainer/` sobe a pilha e torna a porta 8000 pública a cada início (`deploy/codespaces-start.sh`). Para religar: <https://github.com/codespaces> → *Start* no codespace `campusride-demo`. |
+| **VM Linux com IP público** (hospedagem contínua) | `sudo bash deploy/vm-setup.sh`: instala Docker, gera `.env`, sobe tudo com Caddy e certificado Let's Encrypt (domínio `<ip>.sslip.io` se não houver domínio próprio). Requer ≥ 4 GB de RAM. |
+
+Comando equivalente, em qualquer máquina com Docker:
+```bash
+bash deploy/gerar-env.sh
+docker compose -f docker-compose.yml -f deploy/compose.prod.yml --profile publico up -d --build --wait
+```
+
+## Integração contínua
+
+`.github/workflows/ci.yml` roda a cada push/PR na `main`: sobe os quatro bancos com Docker Compose,
+inicializa os schemas, executa os testes unitários e de integração com `CAMPUSRIDE_REQUIRE_DBS=1`
+(banco indisponível **falha**, nunca é pulado), confere que **nenhum teste foi pulado** e, por fim,
+sobe a API em container, roda o seed e o roteiro de demonstração completo.
 
 ## Estrutura
 
@@ -124,7 +170,10 @@ app/
 infra/                 schema.cql · constraints.cypher · init-mongo.js
 scripts/               seed.py · demo.py
 tests/                 unit/ · integration/
-docs/                  architecture.md · data-model.md · demo-guide.md
+docs/                  architecture.md · data-model.md · demo-guide.md · entrega-marco2.md
+deploy/                compose.prod.yml · compose.https.yml · Caddyfile · gerar-env.sh · codespaces-start.sh · vm-setup.sh
+.devcontainer/         ambiente do GitHub Codespaces (demonstração online)
+.github/workflows/     ci.yml
 ```
 
 ## Limitações conhecidas
